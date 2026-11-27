@@ -7,7 +7,7 @@ name = "solvemail"
 dynamic = ["version"]
 description = "A fastai-style Gmail API client with convenient read/write support"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = "Apache-2.0"
 authors = [{name="Answer.AI"}]
 dependencies = [
