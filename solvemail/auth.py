@@ -26,7 +26,7 @@ def oauth_creds(
     scopes: list[str] = None,                    # OAuth scopes (defaults to `df_scopes`)
     interactive: bool = True,                    # Launch local browser or print an auth URL when no valid token exists
     redirect_uri: str = None,                    # Custom OAuth redirect URI (forces manual code-paste flow when set)
-) -> Credentials: # Authorized Google OAuth2 `Credentials`
+) -> Credentials:
     """Load, refresh, or interactively authorize OAuth credentials and persist them to `token_path`.
 
     Uses a local callback server when `browser_available()` is `True` and `redirect_uri` is unset; otherwise prints (or displays in notebooks) an authorization link and prompts for the code.
@@ -59,26 +59,19 @@ def oauth_creds(
     return creds
 
 
-def svc_acct_creds(
-    sa_path: str | Path,      # Path to the service-account JSON key file
-    scopes: list[str] = None, # OAuth scopes (defaults to `df_scopes`)
-    subject: str = None,      # Optional Google Workspace user email for domain-wide delegation
-) -> service_account.Credentials: # Service-account `Credentials`
-    "Load service-account credentials from `sa_path`, optionally delegated to `subject`."
+def svc_acct_creds(sa_path: str | Path, scopes: list[str] = None, subject: str = None) -> service_account.Credentials:
+    "Load service-account credentials from `sa_path` (defaulting to `df_scopes`), optionally delegated to Workspace user `subject`."
     scopes = ifnone(scopes, df_scopes)
     creds = service_account.Credentials.from_service_account_file(str(sa_path), scopes=scopes)
     return creds.with_subject(subject) if subject else creds
 
 
-def gmail_service(
-    creds,                       # Google OAuth2 or service-account credentials
-    cache_discovery: bool = False, # Enable `googleapiclient` discovery document caching
-): # Gmail API v1 `Resource` client
+def gmail_service(creds, cache_discovery: bool = False):
     "Build a `googleapiclient` Gmail v1 API service from `creds`."
     return build('gmail', 'v1', credentials=creds, cache_discovery=cache_discovery)
 
 
-def browser_available() -> bool: # `True` when a local web browser can be launched
+def browser_available() -> bool:
     "Check whether a local web browser can be opened in the current environment."
     if os.environ.get('NO_BROWSER'): return False
     if os.environ.get('SSH_CONNECTION') and not os.environ.get('DISPLAY'): return False

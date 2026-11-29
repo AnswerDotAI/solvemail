@@ -39,20 +39,18 @@ def init(
     _g = Gmail(creds=creds, user_id=user_id, retries=retries)
 
 
-def g() -> Gmail: # Active global `Gmail` client
+def g() -> Gmail:
     "Return the global `Gmail` client, raising `AttributeError` if `init()` has not been called."
     if _g is None: raise AttributeError('Call solvemail.init(...) first')
     return _g
 
 
-def solvemail_tools() -> str: # Solveit tool-exposure string listing top-level Gmail helper functions
+def solvemail_tools() -> str:
     "Return a Solveit `&`[...]`` tool-list string for the top-level Gmail helpers."
     return '&`[search_threads, search_emails, thread, draft, drafts, labels, label, find_labels, profile, send, reply_draft, reply_to_thread, create_label, trash_emails, view_inbox, view_inbox_threads, view_email, view_thread, batch_delete, batch_label, create_draft, email, send_drafts, report_spam]`'
 
 
-def wait_secs(
-    secs: float = 1.0, # Seconds to sleep
-) -> str: # Confirmation string `'Waited <secs>s'`
+def wait_secs(secs: float = 1.0) -> str:
     "Pause for `secs` seconds; useful when backing off from Gmail rate limits."
     time.sleep(secs)
     return f"Waited {secs}s"
