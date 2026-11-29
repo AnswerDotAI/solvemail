@@ -51,7 +51,7 @@ def solvemail_tools() -> str:
 
 
 def wait_secs(secs: float = 1.0) -> str:
-    "Pause for `secs` seconds; useful when backing off from Gmail rate limits."
+    "Pause for `secs` seconds and return `'Waited <secs>s'`; useful when backing off from Gmail rate limits."
     time.sleep(secs)
     return f"Waited {secs}s"
 

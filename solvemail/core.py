@@ -24,7 +24,12 @@ def _exp_backoff(i,base=0.25,cap=4): time.sleep(min(cap,base*(2**i)))
 
 class Gmail:
     "Gmail API client for searching, reading, drafting, sending, labeling, and batch-fetching emails and threads."
-    def __init__(self, creds, user_id: str = 'me', retries: int = 3):
+    def __init__(
+        self,
+        creds,               # Google OAuth2 or service-account credentials
+        user_id: str = 'me', # Gmail API user ID
+        retries: int = 3,    # Retry attempts with exponential backoff on HTTP 429/500/503
+    ):
         store_attr()
         self.s = gmail_service(creds)
         self._u = self.s.users()

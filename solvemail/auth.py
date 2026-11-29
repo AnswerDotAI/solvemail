@@ -59,14 +59,21 @@ def oauth_creds(
     return creds
 
 
-def svc_acct_creds(sa_path: str | Path, scopes: list[str] = None, subject: str = None) -> service_account.Credentials:
-    "Load service-account credentials from `sa_path` (defaulting to `df_scopes`), optionally delegated to Workspace user `subject`."
+def svc_acct_creds(
+    sa_path: str | Path,      # Path to the service-account JSON key file
+    scopes: list[str] = None, # OAuth scopes (defaults to `df_scopes`)
+    subject: str = None,      # Optional Google Workspace user email for domain-wide delegation
+) -> service_account.Credentials:
+    "Load service-account credentials from `sa_path`, optionally delegated to `subject`."
     scopes = ifnone(scopes, df_scopes)
     creds = service_account.Credentials.from_service_account_file(str(sa_path), scopes=scopes)
     return creds.with_subject(subject) if subject else creds
 
 
-def gmail_service(creds, cache_discovery: bool = False):
+def gmail_service(
+    creds,                         # Google OAuth2 or service-account credentials
+    cache_discovery: bool = False, # Enable `googleapiclient` discovery document caching
+): # Gmail API v1 `Resource` client
     "Build a `googleapiclient` Gmail v1 API service from `creds`."
     return build('gmail', 'v1', credentials=creds, cache_discovery=cache_discovery)
 
