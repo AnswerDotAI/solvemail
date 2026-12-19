@@ -5,7 +5,6 @@ Call `solvemail.init(...)` once to create a global `Gmail` instance, after which
 # - order: 4
 # - title: Package entry points
 
-__version__ = "0.1.10"
 
 from fastcore.utils import *
 from functools import wraps
