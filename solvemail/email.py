@@ -127,13 +127,10 @@ def _as_addr(x): return ', '.join(map(str, L(x))) if is_listy(x) else x
 
 def _add_att(m, a):
     if a is None: return
-    if isinstance(a, (str, Path)): a = Path(a)
-    if isinstance(a, Path):
-        mt, _ = mimetypes.guess_type(a.name)
-        maintype, subtype = (mt or 'application/octet-stream').split('/', 1)
-        m.add_attachment(a.read_bytes(), maintype=maintype, subtype=subtype, filename=a.name)
-        return
-    if len(a) == 2: fn, data, mt = a[0], a[1], None
+    if isinstance(a, (str, Path)):
+        p = Path(a)
+        fn, data, mt = p.name, p.read_bytes(), None
+    elif len(a)==2: fn, data, mt = *a, None
     else: fn, data, mt = a
     mt = mt or mimetypes.guess_type(fn)[0] or 'application/octet-stream'
     maintype, subtype = mt.split('/', 1)

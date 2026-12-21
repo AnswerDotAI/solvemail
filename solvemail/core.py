@@ -8,6 +8,8 @@ Create a `Gmail(creds)` client to search, batch-fetch, label, draft, reply to, a
 from fastcore.utils import *
 from fastcore.meta import *
 import re,time,html,httpx,mistletoe,sys
+from email.utils import getaddresses, formataddr
+from urllib.parse import urlsplit, parse_qs, unquote
 from bs4 import BeautifulSoup
 from googleapiclient.errors import HttpError
 from .auth import gmail_service
@@ -17,10 +19,22 @@ __all__ = ['Gmail', 'Email', 'Thread', 'Draft', 'Label']
 
 _sys_lbls = {o for o in 'INBOX SPAM TRASH UNREAD STARRED IMPORTANT SENT DRAFT CHAT CATEGORY_FORUMS CATEGORY_UPDATES CATEGORY_PERSONAL CATEGORY_PROMOTIONS CATEGORY_SOCIAL'.split()}
 
-def _as_id(o,attr='id'): return getattr(o,attr) if hasattr(o,attr) else o
+def _as_id(o): return getattr(o, 'id', o)
 def _norm_lbl(l): return l.upper() if isinstance(l,str) and l.upper() in _sys_lbls else l
 def _uniq(xs): return L(xs).filter().unique().items
 def _exp_backoff(i,base=0.25,cap=4): time.sleep(min(cap,base*(2**i)))
+
+def _inbox_query(unread): return 'in:inbox is:unread' if unread else 'in:inbox'
+
+def _compose(body, subj, html=None, **kwargs):
+    if html is None and body: html = mistletoe.markdown(body)
+    return mk_email(body=body or '', subj=subj, html=html, **kwargs)
+
+def _raw_message(email, thread_id, **kwargs):
+    if email is None: email = mk_email(**kwargs)
+    msg = dict(raw=raw_email(email))
+    if thread_id: msg['threadId'] = thread_id
+    return msg
 
 class Gmail:
     "Gmail API client for searching, reading, drafting, sending, labeling, and batch-fetching emails and threads."
@@ -98,15 +112,14 @@ class Gmail:
 
     def lbl_ids(self,lbls):
         "Normalize labels (names/ids/Label) to label ids"
-        if lbls is None: return []
         def _one(l):
             l = _norm_lbl(l)
             if l is None: return None
             if isinstance(l,Label): return l.id
-            if isinstance(l,str) and l.upper() in _sys_lbls: return l.upper()
+            if isinstance(l,str) and l in _sys_lbls: return l
             try: return self.label(l).id
             except KeyError: return l
-        return _uniq(L(lbls).map(_one) if is_listy(lbls) else L([lbls]).map(_one))
+        return _uniq(L(lbls).map(_one))
 
     def email(self,
         id:str,           # Email id
@@ -129,17 +142,24 @@ class Gmail:
         "Fetch draft by id"
         return Draft(self,id=id).get(fmt=fmt)
 
-    def _list(self,fn,key,limit=None,**kwargs):
-        tok,n = None,0
+    def _api(self, resource): return getattr(self._u, resource._key)()
+
+    def _list(self, cls, q, limit, fmt=None, label_ids=None, spam=None):
+        if limit == 0: return L()
+        api, rows = self._api(cls), L()
+        opts = dict(userId=self.user_id, maxResults=min(limit or 500, 500))
+        if q: opts['q'] = q
+        if spam is not None: opts['includeSpamTrash'] = spam
+        if label_ids: opts['labelIds'] = self.lbl_ids(label_ids)
         while True:
-            if tok: kwargs['pageToken'] = tok
-            d = self._exec(fn(**kwargs))
-            for o in d.get(key,[]) or []:
-                yield o
-                n += 1
-                if limit and n>=limit: return
-            tok = d.get('nextPageToken')
-            if not tok: break
+            page = self._exec(api.list(**opts))
+            rows.extend(page.get(cls._key) or [])
+            if limit and len(rows)>=limit: break
+            if not (token := page.get('nextPageToken')): break
+            opts['pageToken'] = token
+        rows = rows[:limit]
+        if fmt: return self._batch_get(rows.itemgot('id'), cls, fmt)
+        return L(cls(self, d=row) for row in rows)
 
     def search_emails(self,
         q:str=None,                     # Gmail search query (e.g. 'is:unread from:foo')
@@ -149,13 +169,7 @@ class Gmail:
         fmt:str=None                    # Format: 'full', 'metadata', 'minimal' (None for ids only; use 'metadata' for snippets)
     ):
         "Search emails using Gmail query; set fmt='metadata' or 'full' to batch-fetch and see snippets/bodies"
-        page_sz = min(max_results,500) if max_results else 500
-        kwargs = dict(userId=self.user_id,maxResults=page_sz,includeSpamTrash=include_spam_trash)
-        if q: kwargs['q'] = q
-        if label_ids: kwargs['labelIds'] = self.lbl_ids(label_ids)
-        it = self._list(self._u.messages().list,'messages',limit=max_results,**kwargs)
-        emails = L(it).map(lambda o: Email(self,d=o))
-        return self.get_emails(emails, fmt=fmt) if fmt else emails
+        return self._list(Email, q, max_results, fmt, label_ids, include_spam_trash)
 
     def search_threads(self,
         q:str=None,                     # Gmail search query (e.g. 'is:unread from:foo')
@@ -165,29 +179,18 @@ class Gmail:
         fmt:str=None                    # Format: 'full', 'metadata', 'minimal' (None for ids only; use 'metadata' for snippets)
     ):
         "Search threads using Gmail query; set fmt='metadata' or 'full' to batch-fetch and see snippets/bodies"
-        page_sz = min(max_results,500) if max_results else 500
-        kwargs = dict(userId=self.user_id,maxResults=page_sz,includeSpamTrash=include_spam_trash)
-        if q: kwargs['q'] = q
-        if label_ids: kwargs['labelIds'] = self.lbl_ids(label_ids)
-        it = self._list(self._u.threads().list,'threads',limit=max_results,**kwargs)
-        threads = L(it).map(lambda o: Thread(self,d=o))
-        return self.get_threads(threads, fmt=fmt) if fmt else threads
+        return self._list(Thread, q, max_results, fmt, label_ids, include_spam_trash)
 
     def drafts(self,
         q:str=None,          # Gmail search query
         max_results:int=50   # Max drafts to return (None for all)
     ):  # List of Draft objects
         "List drafts"
-        page_sz = min(max_results,500) if max_results else 500
-        kwargs = dict(userId=self.user_id,maxResults=page_sz)
-        if q: kwargs['q'] = q
-        it = self._list(self._u.drafts().list,'drafts',limit=max_results,**kwargs)
-        return L(it).map(lambda o: Draft(self,d=o))
+        return self._list(Draft, q, max_results)
 
     def _send(self, email, thread_id:str=None):
         "Send `email` without auditing"
-        body = dict(raw=raw_email(email))
-        if thread_id: body['threadId'] = thread_id
+        body = _raw_message(email, thread_id)
         res = self._exec(self._u.messages().send(userId=self.user_id,body=body))
         return Email(self,d=res)
 
@@ -199,13 +202,12 @@ class Gmail:
     ):
         "Send email (pass `to`, `subj`, `body` etc or an EmailMessage)"
         sys.audit('solvemail.send', kwargs.get('to'), kwargs.get('body'))
-        email = ifnone(email,mk_email(**kwargs))
+        if email is None: email = mk_email(**kwargs)
         return self._send(email, thread_id)
 
     def _create_draft(self, email, thread_id:str=None):
         "Create a draft from an EmailMessage"
-        body = dict(message=dict(raw=raw_email(email)))
-        if thread_id: body['message']['threadId'] = thread_id
+        body = dict(message=_raw_message(email, thread_id))
         res = self._exec(self._u.drafts().create(userId=self.user_id, body=body))
         return Draft(self, d=res)
 
@@ -224,7 +226,7 @@ class Gmail:
 
 """
         body = (body or '') + fwd_hdr
-        html = mistletoe.markdown(body) + (e.html(clean=False) or f"<pre>{e.text()}</pre>")
+        html = mistletoe.markdown(body) + (e.html(clean=False) or '')
         def tup(p): return (p.get('filename'), e.att(p), p.get('mimeType', 'application/octet-stream'))
         att = att + [tup(p) for p in e.att_parts()]
         return mk_email(body=body, subj=subj or f"Fwd: {e.subj}", html=html, att=att, **kwargs)
@@ -232,38 +234,16 @@ class Gmail:
     @delegates(mk_email, but=['html', 'body', 'headers'])
     def create_draft(self, email=None, body:str=None, subj:str=None, thread_id:str=None, fwd_email_id:str=None, att:list=None, **kwargs):
         "Create a draft (body is markdown)"
-        att = list(att or [])
-        if fwd_email_id: email = self._fwd_body(fwd_email_id, body, subj, att, **kwargs)
-        elif email is None:
-            html = mistletoe.markdown(body) if body else None
-            email = mk_email(body=body or '', subj=subj, html=html, att=att, **kwargs)
+        if fwd_email_id: email = self._fwd_body(fwd_email_id, body, subj, list(att or []), **kwargs)
+        elif email is None: email = _compose(body, subj, att=att, **kwargs)
         return self._create_draft(email, thread_id)
-
-    def _reply_headers(self,m,to=None,subj=None,refs=None,in_reply_to=None):
-        h = m.hdrs()
-        to = ifnone(to,h.get('reply-to') or h.get('from'))
-        subj = ifnone(subj,h.get('subject') or '')
-        subj = subj if re.match(r'(?i)^re:',subj or '') else f'Re: {subj}'
-        in_reply_to = ifnone(in_reply_to,h.get('message-id'))
-        refs0 = h.get('references')
-        refs = ifnone(refs,refs0)
-        if refs and in_reply_to and in_reply_to not in refs: refs = f'{refs} {in_reply_to}'
-        if not refs and in_reply_to: refs = in_reply_to
-        return dict(to=to,subj=subj,refs=refs,in_reply_to=in_reply_to)
 
     @delegates(create_draft, but=['fwd_email_id', 'subj', 'thread_id', 'headers'])
     def reply_draft(self, o:str, to:str=None, subj:str=None, body:str=None, thread_id:str=None, **kwargs):
         "Create a reply draft for email/thread `o`"
+        if isinstance(o, Email): o = o.thread_id or o.get('metadata').thread_id
         t = self.thread(o, fmt='metadata') if isinstance(o, str) else o
-        if isinstance(t, Email): t = self.thread(t.thread_id, fmt='metadata')
-        last = t.emails()[-1]
-        rh = self._reply_headers(last, to=to, subj=subj)
-        html = mistletoe.markdown(body) if body else None
-        headers = {}
-        if rh['in_reply_to']: headers['In-Reply-To'] = rh['in_reply_to']
-        if rh['refs']: headers['References'] = rh['refs']
-        email = mk_email(to=rh['to'], subj=rh['subj'], body=body or '', html=html, headers=headers, **kwargs)
-        return self._create_draft(email, thread_id or t.id)
+        return self._create_draft(t.last()._reply(to, subj, body, **kwargs), thread_id or t.id)
 
     def reply_to_thread(self,
         thread_id:str,       # Thread id to reply to
@@ -272,21 +252,18 @@ class Gmail:
         reply_all:bool=True  # Reply to all recipients?
     ):  # Created reply draft
         "Create a reply draft for a thread"
-        t = self.thread(thread_id)
-        m = t.last().get(fmt='metadata')
-        h = m.hdrs()
-        to = h.get('reply-to') or h.get('from', '')
+        t = self.thread(thread_id, fmt='metadata')
         cc = None
         if reply_all:
-            me = self.profile().email.lower()
-            cc = {a.strip() for a in (h.get('to','')+','+h.get('cc','')).split(',') if a.strip() and a.strip().lower() != me} - {to}
-            cc = ','.join(cc) or None
-        return t.reply_draft(body=body, html=html, to=to, cc=cc)
+            h = t.last().hdrs()
+            recipient = h.get('reply-to') or h.get('from', '')
+            omit = {a.lower() for _,a in getaddresses([recipient, self.profile().email])}
+            others = getaddresses([h.get('to',''),h.get('cc','')])
+            cc = _uniq(formataddr((n,a)) for n,a in others if a and a.lower() not in omit)
+        return t.reply_draft(body=body, html=html, cc=cc)
 
-    def _batch_label(self, ids, add=None, rm=None, delay=0):
-        if delay: time.sleep(delay)
-        body = dict(ids=list(ids), addLabelIds=self.lbl_ids(add), removeLabelIds=self.lbl_ids(rm))
-        return self._exec(self._u.messages().batchModify(userId=self.user_id, body=body))
+    def _labels(self, add, rm):
+        return dict(addLabelIds=self.lbl_ids(add), removeLabelIds=self.lbl_ids(rm))
 
     def batch_label(self,
         ids:list,         # Email ids (no limit)
@@ -297,7 +274,13 @@ class Gmail:
     ):  # List of API responses
         "Batch modify labels on emails, auto-chunking"
         ids = _uniq(L(ids).map(_as_id))
-        return [self._batch_label(b, add, rm, delay if i else 0) for i,b in enumerate(chunked(ids, chunk_sz))]
+        if not ids: return []
+        labels = self._labels(add, rm)
+        results = []
+        for i, chunk in enumerate(chunked(ids, chunk_sz)):
+            if i and delay: time.sleep(delay)
+            results.append(self._exec(self._u.messages().batchModify(userId=self.user_id, body=dict(ids=chunk, **labels))))
+        return results
 
     def batch_delete(self,
         ids:list  # Email ids to delete permanently (max 1000)
@@ -319,53 +302,42 @@ class Gmail:
         "Report emails as spam"
         return self.batch_label(ids, add=['SPAM'], rm=['INBOX'])
 
-    def _chunk_get(self, chunk, cls, api, fmt, callback, sleep_before=0):
-        import uuid
-        if sleep_before: time.sleep(sleep_before)
-        results,id_map = {},{}
-        def _cb(id, resp, exc):
+    def _batch_get(self, items, cls, fmt, callback=None):
+        ids = [_as_id(o) for o in items]
+        api, results = self._api(cls), {}
+        def receive(_, resp, exc):
             if exc: raise exc
-            results[id_map[id]] = cls(self, d=resp)
-            if callback: callback(results[id_map[id]])
-        batch = self.s.new_batch_http_request()
-        for o in chunk:
-            oid = o.id if hasattr(o, 'id') else o
-            uid = f"{oid}_{uuid.uuid4().hex[:8]}"
-            id_map[uid] = oid
-            batch.add(api.get(userId=self.user_id, id=oid, format=fmt), callback=_cb, request_id=uid)
-        batch.execute(http=self.s._http)
-        return results
-
-    def _batch_get(self, items, cls, api, fmt='metadata', callback=None, chunk_sz=10, delay=0.1):
-        all_results = {}
-        for i,chunk in enumerate(chunked(items, chunk_sz)): all_results |= self._chunk_get(chunk, cls, api, fmt, callback, delay if i else 0)
-        return L(all_results[o.id if hasattr(o,'id') else o] for o in items)
+            obj = cls(self, d=resp)
+            results[obj.id] = obj
+            if callback: callback(obj)
+        for i,chunk in enumerate(chunked(ids, 10)):
+            if i: time.sleep(0.1)
+            batch = self.s.new_batch_http_request(callback=receive)
+            for id in chunk: batch.add(api.get(userId=self.user_id, id=id, format=fmt))
+            batch.execute(http=self.s._http)
+        return L(results[id] for id in ids)
 
     def send_drafts(self,
         ids: str|list[str] # id(s) of drafts to send
     ):
         "Send one or more drafts by id"
-        return L(listify(ids)).map(lambda i: self.draft(i).send())
+        return L(Draft(self, id=i).send() for i in listify(ids))
 
     def get_emails(self, emails, fmt='metadata', callback=None):
         "Batch fetch multiple emails"
-        return self._batch_get(emails, Email, self._u.messages(), fmt, callback)
+        return self._batch_get(emails, Email, fmt, callback)
 
     def get_threads(self, threads, fmt='metadata', callback=None):
         "Batch fetch multiple threads"
-        return self._batch_get(threads, Thread, self._u.threads(), fmt, callback)
+        return self._batch_get(threads, Thread, fmt, callback)
 
     def view_inbox(self, max_emails=20, unread=False):
         "Search and batch-fetch inbox emails"
-        q = 'in:inbox is:unread' if unread else 'in:inbox'
-        emails = self.search_emails(q, max_results=max_emails)
-        return self.get_emails(emails, fmt='full')
+        return self.search_emails(_inbox_query(unread), max_results=max_emails, fmt='full')
 
     def view_inbox_threads(self, max_threads=20, unread=False):
         "Search and batch-fetch inbox threads"
-        q = 'in:inbox is:unread' if unread else 'in:inbox'
-        threads = self.search_threads(q, max_results=max_threads)
-        return self.get_threads(threads, fmt='full')
+        return self.search_threads(_inbox_query(unread), max_results=max_threads, fmt='full')
 
     def view_emails(self,
         ids:list,            # Email ids to fetch
@@ -391,19 +363,7 @@ class Gmail:
         as_json:bool=True    # Return dict (vs formatted string)?
     ):
         "View email body with optional headers/metadata. This is primarily for LLM and programmatic use. Humans use `email()` to get HTML view."
-        e = self.email(id, fmt='full')
-        body = e.body(clean) if as_text else e.html(clean)
-        h = e.hdrs()
-        atts = [dict(filename=p.get('filename'), mime=p.get('mimeType')) for p in e.att_parts()]
-        if not as_json:
-            parts = [f"From: {h.get('from','')}", f"Date: {h.get('date','')}", f"To: {h.get('to','')}"]
-            if h.get('cc'): parts.append(f"Cc: {h.get('cc')}")
-            if h.get('bcc'): parts.append(f"Bcc: {h.get('bcc')}")
-            parts.append(f"Subject: {h.get('subject','')}")
-            if atts: parts.append(f"Attachments: {', '.join(a['filename'] for a in atts)}")
-            return '\n'.join(parts) + '\n\n' + body
-        return dict(id=e.id, thread_id=e.thread_id, frm=h.get('from'), to=h.get('to'), cc=h.get('cc'),
-            date=h.get('date'), subject=h.get('subject'), atts=atts, body=body)
+        return self.email(id)._view(clean, as_text, as_json)
 
     def view_thread(self,
         id:str,              # Thread id
@@ -413,17 +373,94 @@ class Gmail:
     ):
         "View thread emails with optional headers/metadata. This is primarily for LLM and programmatic use. Humans use `thread()` to get HTML view."
         t = self.thread(id, fmt='full')
-        res = {e.id: self.view_email(e.id, clean=clean, as_text=as_text, as_json=as_json) for e in t.emails()}
+        res = {e.id: e._view(clean, as_text, as_json) for e in t.emails()}
         if as_json: return res
         return ('\n\n' + '='*60 + '\n\n').join(res.values())
 
-class Email:
-    "Single Gmail message with lazy header, body, attachment, label, and reply helpers."
+class _Resource:
     def __init__(self, gmail, id: str = None, d: dict = None):
         store_attr('gmail')
         self.d = d or {}
         self._id = ifnone(id,self.d.get('id'))
         self._cache = {}
+
+    @property
+    def id(self): return self._id
+
+    @property
+    def _api(self): return self.gmail._api(self)
+
+    def _replace(self, request):
+        self.d = self.gmail._exec(request)
+        self._cache.clear()
+        return self
+
+    def delete(self):
+        "Delete permanently. Messages and threads require the full mail scope."
+        return self.gmail._exec(self._api.delete(userId=self.gmail.user_id,id=self.id))
+
+
+class _Labeled(_Resource):
+    def get(self,
+        fmt:str='full',           # Format: 'full', 'metadata', 'minimal', or 'raw'
+        metadata_headers=None     # Headers to include in metadata format
+    ):
+        "Fetch message or thread data from Gmail"
+        body = dict(userId=self.gmail.user_id,id=self.id,format=fmt)
+        if metadata_headers: body['metadataHeaders'] = L(metadata_headers).items
+        return self._replace(self._api.get(**body))
+
+    def modify(self,
+        add:list=None,  # Label ids/names to add
+        rm:list=None    # Label ids/names to remove
+    ):
+        "Modify labels on this email or thread"
+        body = self.gmail._labels(add, rm)
+        return self._replace(self._api.modify(userId=self.gmail.user_id, id=self.id, body=body))
+
+    def add_labels(self,*lbls): return self.modify(add=lbls)
+    def rm_labels(self,*lbls):  return self.modify(rm=lbls)
+
+    def trash(self):
+        "Move to trash"
+        return self._replace(self._api.trash(userId=self.gmail.user_id, id=self.id))
+
+    def untrash(self):
+        "Remove from trash"
+        return self._replace(self._api.untrash(userId=self.gmail.user_id, id=self.id))
+
+    def reply_draft(self,
+        body:str=None,  # Plain text body
+        html:str=None,  # HTML body
+        **kwargs
+    ):
+        "Create a reply draft"
+        return self.gmail.reply_draft(self,body=body,html=html,**kwargs)
+
+    def reply(self,
+        body:str=None,  # Plain text body
+        html:str=None,  # HTML body
+        **kwargs
+    ):
+        "Send a reply"
+        return self.reply_draft(body=body,html=html,**kwargs).send()
+
+class Email(_Labeled):
+    "Single Gmail message with lazy header, body, attachment, label, and reply helpers."
+    _key = 'messages'
+
+    def _reply(self, to, subj, body, html=None, **kwargs):
+        h = self.hdrs()
+        if to is None: to = h.get('reply-to') or h.get('from')
+        if subj is None: subj = h.get('subject') or ''
+        if not subj.lower().startswith('re:'): subj = f'Re: {subj}'
+        headers = {}
+        refs = self.refs or ''
+        if mid := self.rfcid:
+            headers['In-Reply-To'] = mid
+            if mid not in refs: refs = f'{refs} {mid}'.strip()
+        if refs: headers['References'] = refs
+        return _compose(body, subj, html=html, to=to, headers=headers, **kwargs)
 
     def __repr__(self):
         if not self.d.get('payload'): return f'Email({self.id})'
@@ -431,8 +468,6 @@ class Email:
         att = '📎' if self.has_att else ''
         return f'Email({self.id}: [{lbls}] {att}{self.frm} | {self.subj}\n{self.snip})'
 
-    @property
-    def id(self): return self._id
     @property
     def thread_id(self): return self.d.get('threadId')
     @property
@@ -444,23 +479,12 @@ class Email:
         if not self.d.get('payload'): return None
         return self.d['payload'].get('mimeType') == 'multipart/mixed'
 
-    def get(self,
-        fmt:str='full',           # Format: 'full', 'metadata', 'minimal', or 'raw'
-        metadata_headers=None     # Headers to include in metadata format
-    ):
-        "Fetch email data from Gmail"
-        body = dict(userId=self.gmail.user_id,id=self.id,format=fmt)
-        if metadata_headers: body['metadataHeaders'] = L(metadata_headers).items
-        self.d = self.gmail._exec(self.gmail._u.messages().get(**body))
-        self._cache = {}
-        return self
-
     def hdrs(self,
         refresh:bool=False  # Refresh from API?
     ):
         "Get lowercased headers dict"
         if refresh or 'hdrs' not in self._cache:
-            if not self.d.get('payload'): self.get(fmt='metadata')
+            if refresh or not self.d.get('payload'): self.get(fmt='metadata')
             self._cache['hdrs'] = hdrs_dict(self.d.get('payload',{}).get('headers',[]))
         return self._cache['hdrs']
 
@@ -492,7 +516,7 @@ class Email:
         h = html_part(self.d.get('payload'))
         if not h:
             t = txt_part(self.d.get('payload'))
-            h = f'<pre>{t}</pre>' if t else None
+            h = f'<pre>{html.escape(t)}</pre>' if t else None
         if not h or not clean: return h
         soup = BeautifulSoup(h, 'html.parser')
         for sig in soup.select('.gmail_signature, .gmail_signature_prefix'): sig.decompose()
@@ -505,29 +529,42 @@ class Email:
         clean:bool=True # strip reply quotations and signatures?
     ):
         "Get (optionally cleaned) text body"
-        soup = BeautifulSoup(self.html(clean=clean), 'html.parser')
+        soup = BeautifulSoup(self.html(clean=clean) or '', 'html.parser')
         for br in soup.find_all('br'): br.replace_with('\n')
         for tag in soup.find_all(['p', 'div']): tag.append('\n')
         return re.sub(r'\n{3,}', '\n\n', soup.get_text().strip())
 
-    def _repr_html_(self):
+    def _headings(self):
         h = self.hdrs()
-        parts = [f"<b>From:</b> {h.get('from','')}", f"<b>Date:</b> {h.get('date','')}", f"<b>To:</b> {h.get('to','')}"]
-        if h.get('cc'): parts.append(f"<b>Cc:</b> {h.get('cc')}")
-        if h.get('bcc'): parts.append(f"<b>Bcc:</b> {h.get('bcc')}")
-        parts.append(f"<b>Subject:</b> {h.get('subject','')}")
-        atts = self.att_parts()
-        if atts: parts.append(f"<b>📎 Attachments:</b> {', '.join(p.get('filename') for p in atts)}")
-        hdr = '<br>'.join(parts)
-        return f"{hdr}<hr>{self.html(True)}"
+        for name in ('From','Date','To','Cc','Bcc','Subject'):
+            value = h.get(name.lower(), '')
+            if value or name not in ('Cc','Bcc'): yield name, value
+        if parts := self.att_parts(): yield 'Attachments', ', '.join(p['filename'] for p in parts)
+
+    def _repr_html_(self):
+        body = self.html(True) or ''
+        hdr = '<br>'.join(f"<b>{'📎 ' if k=='Attachments' else ''}{k}:</b> {html.escape(v)}" for k,v in self._headings())
+        return f"{hdr}<hr>{body}"
+
+    def _view(self, clean, as_text, as_json):
+        body = self.body(clean) if as_text else self.html(clean)
+        if not as_json:
+            hdr = '\n'.join(f'{k}: {v}' for k,v in self._headings())
+            return f'{hdr}\n\n{body or ""}'
+        h = self.hdrs()
+        atts = [dict(filename=p['filename'], mime=p.get('mimeType')) for p in self.att_parts()]
+        return dict(id=self.id, thread_id=self.thread_id, frm=self.frm, to=self.to, cc=h.get('cc'),
+                    date=h.get('date'), subject=self.subj, atts=atts, body=body)
 
     def raw(self,
         refresh:bool=False  # Refresh from API?
     ):
         "Get base64url raw RFC 2822 email"
         if refresh or 'raw' not in self._cache:
-            d = self.gmail._exec(self.gmail._u.messages().get(userId=self.gmail.user_id,id=self.id,format='raw'))
+            d = self.d
+            if refresh or 'raw' not in d: d = self.gmail._exec(self._api.get(userId=self.gmail.user_id, id=self.id, format='raw'))
             self._cache['raw'] = d.get('raw')
+            self._cache.pop('email', None)
         return self._cache['raw']
 
     def email(self,
@@ -537,19 +574,6 @@ class Email:
         if refresh or 'email' not in self._cache: self._cache['email'] = parse_raw(self.raw(refresh=refresh))
         return self._cache['email']
 
-    def modify(self,
-        add:list=None,  # Label ids/names to add
-        rm:list=None    # Label ids/names to remove
-    ):
-        "Modify labels on this email"
-        add,rm = self.gmail.lbl_ids(add),self.gmail.lbl_ids(rm)
-        body = dict(addLabelIds=add,removeLabelIds=rm)
-        self.d = self.gmail._exec(self.gmail._u.messages().modify(userId=self.gmail.user_id,id=self.id,body=body))
-        self._cache = {}
-        return self
-
-    def add_labels(self,*lbls): return self.modify(add=lbls)
-    def rm_labels(self,*lbls):  return self.modify(rm=lbls)
     def mark_read(self):        return self.rm_labels('UNREAD')
     def mark_unread(self):      return self.add_labels('UNREAD')
     def star(self):             return self.add_labels('STARRED')
@@ -557,49 +581,17 @@ class Email:
     def archive(self):          return self.rm_labels('INBOX')
     def inbox(self):            return self.add_labels('INBOX')
 
-    def trash(self):
-        "Move email to trash"
-        self.d = self.gmail._exec(self.gmail._u.messages().trash(userId=self.gmail.user_id,id=self.id))
-        self._cache = {}
-        return self
-
-    def untrash(self):
-        "Remove email from trash"
-        self.d = self.gmail._exec(self.gmail._u.messages().untrash(userId=self.gmail.user_id,id=self.id))
-        self._cache = {}
-        return self
-
-    def delete(self):
-        "Permanently delete email (requires full mail scope)"
-        return self.gmail._exec(self.gmail._u.messages().delete(userId=self.gmail.user_id,id=self.id))
-
     def att_parts(self):
         "Return attachment parts for this email"
-        if not self.d.get('payload'): self.get(fmt='full')
+        if not self._has_body(): self.get(fmt='full')
         return att_parts(self.d.get('payload'))
 
     def att(self, part):
         "Download attachment"
         part = part if isinstance(part,dict) else self.att_parts()[part]
         aid = part['body']['attachmentId']
-        res = self.gmail._exec(self.gmail._u.messages().attachments().get(userId=self.gmail.user_id,messageId=self.id,id=aid))
+        res = self.gmail._exec(self._api.attachments().get(userId=self.gmail.user_id,messageId=self.id,id=aid))
         return b64d(res.get('data',''))
-
-    def reply_draft(self,
-        body:str=None,  # Plain text body
-        html:str=None,  # HTML body
-        **kwargs
-    ):
-        "Create a reply draft"
-        return self.gmail.reply_draft(self,body=body,html=html,**kwargs)
-
-    def reply(self,
-        body:str=None,  # Plain text body
-        html:str=None,  # HTML body
-        **kwargs
-    ):
-        "Send a reply"
-        return self.reply_draft(body=body,html=html,**kwargs).send()
 
     def unsubscribe(self):
         "Unsubscribe using List-Unsubscribe header (mailto or HTTP POST)"
@@ -609,28 +601,22 @@ class Email:
         post_body = h.get('list-unsubscribe-post', 'List-Unsubscribe=One-Click')
         urls = re.findall(r'<([^>]+)>', unsub)
         for url in urls:
-            if url.startswith('mailto:'):
-                parts = url[7:].split('?', 1)
-                to = parts[0]
-                subj = dict(p.split('=',1) for p in parts[1].split('&')).get('subject','unsubscribe') if len(parts)>1 else 'unsubscribe'
-                return self.gmail._send(mk_email(to=to, subj=subj, body='unsubscribe'))
-            if url.startswith('http'):
-                resp = httpx.post(url, content=post_body, headers={'Content-Type': 'application/x-www-form-urlencoded'})
-                return resp
+            parts = urlsplit(url)
+            if parts.scheme=='mailto':
+                subj = parse_qs(parts.query).get('subject', ['unsubscribe'])[0]
+                return self.gmail._send(mk_email(to=unquote(parts.path), subj=subj, body='unsubscribe'))
+            if parts.scheme in ('http','https'):
+                return httpx.post(url, content=post_body, headers={'Content-Type': 'application/x-www-form-urlencoded'})
         return None
 
-class Thread:
+class Thread(_Labeled):
     "Gmail conversation thread containing an ordered list of `Email` objects."
-    def __init__(self, gmail, id: str = None, d: dict = None):
-        store_attr('gmail')
-        self.d = d or {}
-        self._id = ifnone(id,self.d.get('id'))
-        self._cache = {}
+    _key = 'threads'
 
     def __repr__(self):
         n = len(self.d.get('messages', []))
         if not n: return f'Thread({self.id})'
-        m = Email(self.gmail, d=self.d['messages'][-1])
+        m = self.last()
         if not m.d.get('snippet'): m.get(fmt='metadata')
         lbls = ','.join(m.label_ids) if m.label_ids else ''
         return f'Thread({self.id}: {n} emails, [{lbls}] {m.frm} -> {m.to} | {m.subj}\n{m.snip})'
@@ -638,112 +624,50 @@ class Thread:
     def __getitem__(self, i): return self.emails()[i]
 
     @property
-    def id(self): return self._id
-    @property
     def hist_id(self): return self.d.get('historyId')
-
-    def get(self,fmt='full',metadata_headers=None):
-        "Fetch thread with `fmt`"
-        body = dict(userId=self.gmail.user_id,id=self.id,format=fmt)
-        if metadata_headers: body['metadataHeaders'] = L(metadata_headers).items
-        self.d = self.gmail._exec(self.gmail._u.threads().get(**body))
-        self._cache = {}
-        return self
 
     def emails(self,refresh=False,fmt='metadata'):
         "Return emails in this thread"
         if refresh or 'emails' not in self._cache:
-            if not self.d.get('messages'): self.get(fmt=fmt)
+            if refresh or not self.d.get('messages'): self.get(fmt=fmt)
             self._cache['emails'] = L(self.d.get('messages',[])).map(lambda o: Email(self.gmail,d=o))
         return self._cache['emails']
 
     def last(self): return self.emails()[-1]
 
-    def modify(self,add=None,rm=None):
-        "Modify labels on this thread"
-        add,rm = self.gmail.lbl_ids(add),self.gmail.lbl_ids(rm)
-        body = dict(addLabelIds=add,removeLabelIds=rm)
-        self.d = self.gmail._exec(self.gmail._u.threads().modify(userId=self.gmail.user_id,id=self.id,body=body))
-        self._cache = {}
-        return self
 
-    def add_labels(self,*lbls): return self.modify(add=lbls)
-    def rm_labels(self,*lbls):  return self.modify(rm=lbls)
-
-    def trash(self):
-        "Move thread to trash"
-        self.d = self.gmail._exec(self.gmail._u.threads().trash(userId=self.gmail.user_id,id=self.id))
-        self._cache = {}
-        return self
-
-    def untrash(self):
-        "Remove thread from trash"
-        self.d = self.gmail._exec(self.gmail._u.threads().untrash(userId=self.gmail.user_id,id=self.id))
-        self._cache = {}
-        return self
-
-    def delete(self):
-        "Permanently delete thread (requires full mail scope)"
-        return self.gmail._exec(self.gmail._u.threads().delete(userId=self.gmail.user_id,id=self.id))
-
-    def reply_draft(self,body=None,html=None,**kwargs):
-        "Create a reply draft to the last email in this thread"
-        return self.last().reply_draft(body=body,html=html,thread_id=self.id,**kwargs)
-
-    def reply(self,body=None,html=None,**kwargs):
-        "Send a reply to the last email in this thread"
-        return self.reply_draft(body=body,html=html,**kwargs).send()
-
-class Draft:
+class Draft(_Resource):
     "Gmail draft wrapping a draft resource and its underlying `Email`."
-    def __init__(self, gmail, id: str = None, d: dict = None):
-        store_attr('gmail')
-        self.d = d or {}
-        self._id = ifnone(id,self.d.get('id'))
+    _key = 'drafts'
 
     def __repr__(self):
-        if not self.d.get('message'): return f'Draft({self.id})'
-        m = self.email
-        if m and not m.d.get('payload'): m.get(fmt='metadata')
-        if not m: return f'Draft({self.id})'
+        if not (m := self.email): return f'Draft({self.id})'
+        if not m.d.get('payload'): m.get(fmt='metadata')
         return f'Draft({self.id}: {m.to} | {m.subj}\n{m.snip})'
-    @property
-    def id(self): return self._id
     @property
     def email(self):
         m = self.d.get('message',{})
-        return Email(self.gmail,id=m.get('id'),d=m) if m else None
+        return Email(self.gmail,d=m) if m else None
     @property
     def thread_id(self): return (self.d.get('message') or {}).get('threadId')
 
     def get(self,fmt='full'):
         "Fetch draft, loading the underlying email with `fmt`"
-        self.d = self.gmail._exec(self.gmail._u.drafts().get(userId=self.gmail.user_id,id=self.id,format=fmt))
-        return self
-
-    def delete(self):
-        "Delete this draft"
-        return self.gmail._exec(self.gmail._u.drafts().delete(userId=self.gmail.user_id,id=self.id))
+        return self._replace(self._api.get(userId=self.gmail.user_id, id=self.id, format=fmt))
 
     @delegates(mk_email)
     def update(self,email=None,thread_id=None,**kwargs):
         "Update this draft with `email` (EmailMessage) or build from kwargs"
-        email = ifnone(email,mk_email(**kwargs))
-        body = dict(message=dict(raw=raw_email(email)))
-        if thread_id or self.thread_id: body['message']['threadId'] = ifnone(thread_id,self.thread_id)
-        self.d = self.gmail._exec(self.gmail._u.drafts().update(userId=self.gmail.user_id,id=self.id,body=body))
-        return self
+        msg = _raw_message(email, ifnone(thread_id, self.thread_id), **kwargs)
+        return self._replace(self._api.update(userId=self.gmail.user_id, id=self.id, body=dict(message=msg)))
 
     @delegates(mk_email)
     def send(self,email=None,thread_id=None,**kwargs):
         "Send this draft (optionally updating email from `email` or kwargs)"
         sys.audit('solvemail.senddraft', self.id)
         body = dict(id=self.id)
-        if email or kwargs:
-            email = ifnone(email,mk_email(**kwargs))
-            body['message'] = dict(raw=raw_email(email))
-            if thread_id or self.thread_id: body['message']['threadId'] = ifnone(thread_id,self.thread_id)
-        res = self.gmail._exec(self.gmail._u.drafts().send(userId=self.gmail.user_id,body=body))
+        if email is not None or kwargs: body['message'] = _raw_message(email, ifnone(thread_id, self.thread_id), **kwargs)
+        res = self.gmail._exec(self._api.send(userId=self.gmail.user_id,body=body))
         return Email(self.gmail,d=res)
 
 class Label:
