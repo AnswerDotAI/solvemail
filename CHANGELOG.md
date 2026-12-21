@@ -2,9 +2,19 @@
 
 <!-- do not remove -->
 
+## 0.1.10
+
+### New Features
+
+- Rename view_msg to view_email for consistency ([#9](https://github.com/AnswerDotAI/solvemail/pull/9)), thanks to [@ncoop57](https://github.com/ncoop57)
+
+### Bug Fixes
+
+- Fix reply formatting and plain-text rendering ([#14](https://github.com/AnswerDotAI/solvemail/pull/14)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.9
 
 ### New Features
 
 - Audit send events ([#10](https://github.com/AnswerDotAI/solvemail/issues/10))
-
