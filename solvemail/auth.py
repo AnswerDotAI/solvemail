@@ -1,6 +1,6 @@
 """Google OAuth 2.0 and service-account authentication helpers for Gmail.
 
-Call `oauth_creds` to load, refresh, or interactively authorize desktop OAuth credentials (defaulting to `df_scopes`: modify, compose, and labels), `svc_acct_creds` for Workspace service accounts, and `gmail_service` to construct the underlying `googleapiclient` Gmail v1 resource. `oauth_creds` raises `ValueError` when no valid token exists and `interactive=False`.
+Call `oauth_creds` to load, refresh, or interactively authorize desktop OAuth credentials (defaulting to `df_scopes`: modify, compose, and labels), `svc_acct_creds` for Workspace service accounts, and `gmail_service` to construct the underlying FastGWS client. `oauth_creds` raises `ValueError` when no valid token exists and `interactive=False`.
 """
 # - order: 2
 # - title: Authentication
@@ -12,7 +12,7 @@ from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from google.oauth2 import service_account
 from google_auth_oauthlib.flow import Flow, InstalledAppFlow
-from googleapiclient.discovery import build
+from fastgws import GWSApi
 
 __all__ = ['oauth_creds', 'svc_acct_creds', 'gmail_service', 'browser_available', 'df_scopes']
 
@@ -71,11 +71,13 @@ def svc_acct_creds(
 
 
 def gmail_service(
-    creds,                         # Google OAuth2 or service-account credentials
-    cache_discovery: bool = False, # Enable `googleapiclient` discovery document caching
-): # Gmail API v1 `Resource` client
-    "Build a `googleapiclient` Gmail v1 API service from `creds`."
-    return build('gmail', 'v1', credentials=creds, cache_discovery=cache_discovery)
+    creds,               # Google OAuth2 or service-account credentials
+    *, user_id:str='me', # Gmail user ID for all requests
+):
+    "Build a FastGWS client for the Gmail v1 API."
+    api = GWSApi('gmail', version='v1', creds=creds, defaults={'userId':user_id})
+    api.transport.retries = 0  # FastGWS counts connection failures in the per-operation attempt limit.
+    return api
 
 
 def browser_available() -> bool:
