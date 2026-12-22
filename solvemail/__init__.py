@@ -14,8 +14,9 @@ from . import auth, core
 from .auth import *
 from .core import *
 
-__all__ = ['init', 'g', 'solvemail_tools', 'refresh_solvemail', 'wait_secs'] + auth.__all__ + core.__all__ + [
-    k for k in dir(Gmail) if not k.startswith('_')]
+def _methods(): return [k for k in dir(Gmail) if not k.startswith('_') and callable(getattr(Gmail, k))]
+
+__all__ = ['init', 'g', 'solvemail_tools', 'refresh_solvemail', 'wait_secs'] + auth.__all__ + core.__all__ + _methods()
 
 def __dir__(): return __all__
 
@@ -30,7 +31,7 @@ def init(
     user_id: str = 'me',                         # Gmail user ID
     interactive: bool = True,                    # Allow interactive OAuth flow when no valid token exists
     redirect_uri: str = None,                    # Optional custom OAuth redirect URI
-    retries: int = 3,                            # Retry count on HTTP 429/500/503 errors
+    retries: int = 3,                            # Extra attempts for reads, including pages and batches
 ) -> None:
     "Create the global `Gmail` client backing top-level proxy functions."
     global _g
@@ -57,8 +58,7 @@ def wait_secs(secs: float = 1.0) -> str:
 
 def refresh_solvemail() -> None:
     "Rebind top-level module proxy functions from `Gmail`'s current public methods."
-    for _k in dir(Gmail):
-        if callable(getattr(Gmail, _k)) and not _k.startswith('_'): globals()[_k] = _proxy(_k)
+    for k in _methods(): globals()[k] = _proxy(k)
 
 
 def _proxy(name):

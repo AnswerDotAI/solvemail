@@ -1,6 +1,6 @@
 # solvemail
 
-A simple Gmail / Google Workspace email client built on the official Gmail API, using the fastai/fastcore coding style.
+A synchronous Gmail client for Python and notebooks. Solvemail uses FastGWS for Google API calls, including pagination and ordered batch reads.
 
 ## Install
 
@@ -25,6 +25,8 @@ In brief:
 3. Put `credentials.json` next to your script (or pass its path)
 
 On first run, `solvemail` will open a browser to authorize and will save `token.json`.
+
+The first API call loads Gmail's discovery document. `retries=3` allows three extra attempts for reads, including each page and failed batch items. Writes use one attempt: if you lose the response to a send, check Sent before trying again. HTTP errors raise `fasttransport.errors.APIError`.
 
 ## Quick start
 
