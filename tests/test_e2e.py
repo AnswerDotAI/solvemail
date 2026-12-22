@@ -33,7 +33,7 @@ def test_gmail_conversation(g):
         assert m.att(0) == data
 
         t = Thread(g,id=m.thread_id)
-        t.add_labels(lbl)
+        t.modify(add=lbl)
         t = g.thread(t.id,fmt='metadata')
         emails = t.emails()
         assert emails and all(lbl.id in o.label_ids for o in emails)

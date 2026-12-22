@@ -397,15 +397,12 @@ class _Labeled(_Resource):
         return self._replace(self._api.get, format=fmt, metadata_headers=headers)
 
     def modify(self,
-        add:list=None,  # Label ids/names to add
-        rm:list=None    # Label ids/names to remove
+        add=None,  # Label, name, ID or list to add
+        rm=None    # Label, name, ID or list to remove
     ):
         "Modify labels on this email or thread"
         body = self.gmail._labels(add, rm)
         return self._replace(self._api.modify, body_=body)
-
-    def add_labels(self,*lbls): return self.modify(add=lbls)
-    def rm_labels(self,*lbls):  return self.modify(rm=lbls)
 
     def trash(self):
         "Move to trash"
@@ -560,12 +557,12 @@ class Email(_Labeled):
         if refresh or 'email' not in self._cache: self._cache['email'] = parse_raw(self.raw(refresh=refresh))
         return self._cache['email']
 
-    def mark_read(self):        return self.rm_labels('UNREAD')
-    def mark_unread(self):      return self.add_labels('UNREAD')
-    def star(self):             return self.add_labels('STARRED')
-    def unstar(self):           return self.rm_labels('STARRED')
-    def archive(self):          return self.rm_labels('INBOX')
-    def inbox(self):            return self.add_labels('INBOX')
+    def mark_read(self):        return self.modify(rm='UNREAD')
+    def mark_unread(self):      return self.modify(add='UNREAD')
+    def star(self):             return self.modify(add='STARRED')
+    def unstar(self):           return self.modify(rm='STARRED')
+    def archive(self):          return self.modify(rm='INBOX')
+    def inbox(self):            return self.modify(add='INBOX')
 
     def att_parts(self):
         "Return attachment parts for this email"

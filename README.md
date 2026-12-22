@@ -87,8 +87,7 @@ e.mark_read(), e.mark_unread()  # Read status
 e.star(), e.unstar()            # Starred
 e.archive()                     # Remove from inbox
 e.trash(), e.untrash()          # Trash
-e.add_labels('MyLabel')         # Add labels
-e.rm_labels('INBOX')            # Remove labels
+e.modify(add='MyLabel', rm='INBOX')  # Change both in one request
 ```
 
 ### Threads
