@@ -4,43 +4,43 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "solvemail"
-description = "A fastai-style Gmail API client with convenient read/write support"
+description = "Async Gmail client for Python and notebooks"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
 authors = [{name="Answer.AI"}]
 dependencies = [
   "fastcore>=2.0.1",
-  "fastgws>=0.2.17",
-  "google-auth>=2.30.0",
-  "google-auth-oauthlib>=1.2.0",
-  "httpx>=0.27.0",
+  "fastgws>=0.2.18",
   "beautifulsoup4>=4.12.0",
   "mistletoe>=1.3.0",
+  "pygments",
 ]
 version = "0.1.12"
 
 [project.optional-dependencies]
 dev = [
-  "pytest>=8.0.0",
-  "pytest-timeout>=2.2.0",
   "build",
   "twine",
   "fastship>=0.0.10",
 ]
 
+[project.urls]
+Repository = "https://github.com/AnswerDotAI/solvemail"
+Documentation = "https://AnswerDotAI.github.io/solvemail/"
+
+[project.entry-points.fastship]
+solvemail = "solvemail._modidx:d"
+
+[project.entry-points.pyskills]
+"solvemail.skill" = "solvemail.skill"
+
+[project.entry-points.fastaudit_import_allow]
+solvemail = "solvemail"
+
 [tool.setuptools.packages.find]
 include = ["solvemail", "solvemail.*"]
 
-[tool.pytest.ini_options]
-addopts = "-q -p timeout"
-testpaths = ["tests"]
-timeout = 120
-filterwarnings = [
-    "ignore::pytest.PytestConfigWarning",
-]
-
 [tool.fastship]
-branch = "main"
-changelog_file = "CHANGELOG.md"
+to-meta = ["export"]
 
