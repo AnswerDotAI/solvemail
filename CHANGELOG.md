@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.1.12
+
+### New Features
+
+- Rewrite solvemail as an async Gmail client using fastgws and add pyskills integration ([#16](https://github.com/AnswerDotAI/solvemail/issues/16))
+
+
 ## 0.1.11
 
 ### Bug Fixes
@@ -13,7 +20,7 @@
 
 ### New Features
 
-- Rename view_msg to view_email for consistency ([#9](https://github.com/AnswerDotAI/solvemail/pull/9)), thanks to [@ncoop57](https://github.com/ncoop57)
+- Rename `view_msg` to `view_email` for consistency ([#9](https://github.com/AnswerDotAI/solvemail/pull/9)), thanks to [@ncoop57](https://github.com/ncoop57)
 
 ### Bug Fixes
 
