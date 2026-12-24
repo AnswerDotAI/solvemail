@@ -13,7 +13,6 @@ assert restored['Subject'] == 'Hello'
 
 from fastcore.utils import *
 import base64, mimetypes
-from pathlib import Path
 from email import policy
 from email.message import EmailMessage
 from email.parser import BytesParser
@@ -47,13 +46,12 @@ def mk_email(
 ) -> EmailMessage:
     "Create an `EmailMessage` from text/HTML bodies, headers, and optional attachments."
     m = EmailMessage()
-    if frm:      m['From'] = frm
-    if to:       m['To'] = _as_addr(to)
-    if cc:       m['Cc'] = _as_addr(cc)
-    if bcc:      m['Bcc'] = _as_addr(bcc)
+    if frm: m['From'] = frm
+    for field,addrs in (('To',to), ('Cc',cc), ('Bcc',bcc)):
+        if addrs: m[field] = ', '.join(map(str, L(addrs)))
     if reply_to: m['Reply-To'] = reply_to
-    if subj:     m['Subject'] = subj
-    if date:     m['Date'] = formatdate(localtime=True)
+    if subj: m['Subject'] = subj
+    if date: m['Date'] = formatdate(localtime=True)
     m['Message-ID'] = rfcid or make_msgid()
     for k, v in (headers or {}).items(): m[k] = v
     m.set_content(ifnone(body, ''))
@@ -120,9 +118,6 @@ def b64d(s: str | bytes) -> bytes:
     if isinstance(s, str): s = s.encode()
     s += b'=' * ((4 - len(s) % 4) % 4)
     return base64.urlsafe_b64decode(s)
-
-
-def _as_addr(x): return ', '.join(map(str, L(x))) if is_listy(x) else x
 
 
 def _add_att(m, a):
