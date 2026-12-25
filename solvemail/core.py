@@ -408,7 +408,7 @@ async def forward(self:(Email,Thread), to, subj=None, body=None, att=None, **kwa
             ('From',e.frm), ('Date',e.date), ('Subject',e.subj), ('To',e.to)))
         parts.append(f'<p>---------- Forwarded message ----------<br>{headers}</p>{original}')
         for a in await e.attachments: files.append((a.filename, await a.fetch(), a.mimeType))
-    return await self.gmail.send(to=to, subj=subj or f'Fwd: {messages[0].subj}', body=body, html=''.join(parts), att=files, **kwargs)
+    return await self.gmail.send(to=to, subj=subj or f'Fwd: {messages[0].subj or ""}', body=body, html=''.join(parts), att=files, **kwargs)
 
 # %% #03aba3eb
 _sys_lbls = set('INBOX SPAM TRASH UNREAD STARRED IMPORTANT SENT DRAFT CHAT CATEGORY_FORUMS CATEGORY_UPDATES CATEGORY_PERSONAL CATEGORY_PROMOTIONS CATEGORY_SOCIAL'.split())
