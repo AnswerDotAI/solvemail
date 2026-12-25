@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.1.13
+
+### Bug Fixes
+
+- Avoid “Fwd: None” when forwarding subjectless messages ([#17](https://github.com/AnswerDotAI/solvemail/pull/17)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.12
 
 ### New Features
