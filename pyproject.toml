@@ -16,7 +16,7 @@ dependencies = [
   "mistletoe>=1.3.0",
   "pygments",
 ]
-version = "0.1.13"
+version = "0.1.14"
 
 [project.optional-dependencies]
 dev = [
