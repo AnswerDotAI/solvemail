@@ -12,6 +12,7 @@ assert restored['Subject'] == 'Hello'
 # - title: MIME and payload helpers
 
 from fastcore.utils import *
+from fastcore.xtras import b64url_decode as b64d
 import base64, mimetypes
 from email import policy
 from email.message import EmailMessage
@@ -111,13 +112,6 @@ def b64e(b: bytes | str) -> str:
     "Base64url encode `b` without `=` padding."
     if isinstance(b, str): b = b.encode()
     return base64.urlsafe_b64encode(b).decode().rstrip('=')
-
-
-def b64d(s: str | bytes) -> bytes:
-    "Base64url decode `s`, restoring omitted padding automatically."
-    if isinstance(s, str): s = s.encode()
-    s += b'=' * ((4 - len(s) % 4) % 4)
-    return base64.urlsafe_b64decode(s)
 
 
 def _add_att(m, a):
