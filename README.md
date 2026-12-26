@@ -18,7 +18,13 @@ $ pip install solvemail
 
 ## How to use
 
-Solvemail uses [fastgws](https://github.com/AnswerDotAI/fastgws) for Gmail API calls and [gclientid](https://github.com/AnswerDotAI/gclientid) for OAuth credentials. Run `gclientid` once to provision a Google Cloud project and OAuth client, then `gclientid-auth you@example.com --preset gmail` to authorize an account. `oauth_creds(account='you@example.com')` loads the saved token and refreshes it when it expires. Gclientid's `reauth` setting controls whether it opens a browser to authorize again if necessary.
+Solvemail uses [fastgws](https://github.com/AnswerDotAI/fastgws) for Gmail API calls. Authorize your first mailbox with [gclientid](https://github.com/AnswerDotAI/gclientid):
+
+```sh
+gclientid --authorize you@example.com --preset gmail
+```
+
+For another mailbox, run `gclientid-auth other@example.com --preset gmail`. `oauth_creds(account='you@example.com')` loads the saved token and refreshes it when it expires. Gclientid's `reauth` setting controls whether it opens a browser for renewed consent.
 
 Pass the credentials to [`Gmail`](https://AnswerDotAI.github.io/solvemail/core.html#gmail). Each client uses the mailbox of its authenticated account. `profile()` returns the address on its `email` attribute.
 
