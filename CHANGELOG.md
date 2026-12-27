@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.1.14
+
+### Bug Fixes
+
+- Reject Gmail labels from another client ([#18](https://github.com/AnswerDotAI/solvemail/pull/18)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.13
 
 ### Bug Fixes
