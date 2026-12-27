@@ -45,6 +45,10 @@ class Gmail:
 
     def _call(self, op, **kwargs): return op(n_retries_=self.attempts if op.verb=='GET' else 1, **kwargs)
 
+    def _owned(self, resource):
+        if resource.gmail is not self: raise ValueError(f'{type(resource).__name__} belongs to a different Gmail client')
+        return resource
+
     async def profile(self):
         "Profile resource with an extra `email` attribute."
         d = await self._call(self._users.get_profile)
@@ -168,7 +172,7 @@ class _Results(L):
     @property
     def gmail(self):
         g = self[0].gmail
-        if any(o.gmail is not g for o in self): raise ValueError('Use one Gmail client per collection')
+        for o in self: g._owned(o)
         return g
 
     def _repr_markdown_(self):
@@ -450,7 +454,7 @@ async def labels(self:Gmail, refresh=False):
 @patch
 async def label(self:Gmail, lbl, refresh=False):
     "Look up one label by name or ID."
-    if isinstance(lbl, Label): return lbl
+    if isinstance(lbl, Label): return self._owned(lbl)
     lbl = _norm_lbl(lbl)
     labels = await self.labels(refresh)
     for l in labels:
@@ -511,13 +515,7 @@ async def labels(self:(Email,Thread)):
 
 # %% #92792586
 def _ids(gmail, ids):
-    result = []
-    for o in L(ids):
-        if isinstance(o, Email):
-            if o.gmail is not gmail: raise ValueError('Message belongs to a different client')
-            o = o.id
-        result.append(o)
-    return list(dict.fromkeys(result))
+    return list(dict.fromkeys(gmail._owned(o).id if isinstance(o, Email) else o for o in L(ids)))
 
 # %% #a23e4334
 @patch
@@ -531,7 +529,7 @@ async def batch_modify(self:Gmail, ids, add=None, rm=None):
 @patch
 async def modify(self:Emails, add=None, rm=None):
     "Update these messages together. Use `refresh` to see their new labels."
-    if self: await self.gmail.batch_modify(self, add, rm)
+    if self: await self[0].gmail.batch_modify(self, add, rm)
 
 # %% #a7a48a87
 def _action(name, **change):
@@ -609,4 +607,4 @@ async def batch_delete(self:Gmail, ids):
 @patch
 async def delete(self:Emails):
     "Permanently delete these messages."
-    if self: await self.gmail.batch_delete(self)
+    if self: await self[0].gmail.batch_delete(self)
