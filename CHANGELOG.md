@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.1.15
+
+### Bug Fixes
+
+- Reject negative `max_results` and handle empty pages in `Gmail._search` ([#19](https://github.com/AnswerDotAI/solvemail/pull/19)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.14
 
 ### Bug Fixes
