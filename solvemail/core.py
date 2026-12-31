@@ -197,6 +197,7 @@ async def _search(
     label_ids=None,      # Filter by label names, IDs or Label objects
     include_spam_trash=False, # Include messages in spam and trash
 ):
+    if max_results is not None and max_results < 0: raise ValueError('max_results must be >= 0')
     found = collection()
     if max_results==0: return found
     item = collection.item
@@ -204,7 +205,7 @@ async def _search(
     if label_ids: opts['label_ids'] = await self.lbl_ids(label_ids)
     if include_spam_trash: opts['include_spam_trash'] = True
     async for page in getattr(self._users, item._key).list.pages(**opts):
-        found.extend(item(self,row) for row in page.get(item._key, []))
+        found.extend(item(self,row) for row in (page.get(item._key) or ()))
         if max_results and len(found)>=max_results: break
     found = found[:max_results]
     return await found.refresh(fmt) if fmt else found
@@ -514,8 +515,7 @@ async def labels(self:(Email,Thread)):
     return L([(await self.gmail.label(k)).name for k in self.labelIds])
 
 # %% #92792586
-def _ids(gmail, ids):
-    return list(dict.fromkeys(gmail._owned(o).id if isinstance(o, Email) else o for o in L(ids)))
+def _ids(gmail, ids): return list(dict.fromkeys(gmail._owned(o).id if isinstance(o, Email) else o for o in L(ids)))
 
 # %% #a23e4334
 @patch
