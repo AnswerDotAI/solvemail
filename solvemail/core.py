@@ -470,8 +470,8 @@ async def create_label(
     label_list_visibility='labelShow',  # 'labelShow', 'labelShowIfUnread' or 'labelHide'
 ):
     "Create a new custom label."
-    body = dict(name=name, messageListVisibility=message_list_visibility, labelListVisibility=label_list_visibility)
-    d = await self._call(self._users.labels.create, body_=body)
+    d = await self._call(self._users.labels.create, name=name,
+        message_list_visibility=message_list_visibility, label_list_visibility=label_list_visibility)
     self._lbls = None
     return Label(self, d)
 
